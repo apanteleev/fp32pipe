@@ -26,14 +26,21 @@ VIVADO     ?= vivado
 VIVADO_LAB ?= vivado_lab
 COMPILER   = iverilog
 
-# Build clock (MHz). The board oscillator is 100 MHz (the default); if a DUT
-# build does not close 100 MHz, lower the constraint rather than the DUT RTL:
-#   make bit CLK_MHZ=75      # then `make flash` as usual
-# tcl/project.tcl turns this into the create_clock period AND hw_top's
-# CLOCK_HZ generic together (the UART/7-seg dividers track the clock;
-# the wire stays 115200).
+# Build clock (MHz) = the DESIGN clock the FPU + harness run at (the
+# default is the board oscillator's 100 MHz). The board oscillator (W5) is
+# OSC_MHZ (fixed by the board); when the two differ the chip's MMCM
+# converts it - tcl/project.tcl solves the (M, D, O) plan (100 -> 140 MHz
+# = M=7, D=1, O=5, Fvco 700 MHz; the tool derives the design clock from the
+# macro's parameters, the create_clock stays on the oscillator). If a build
+# does not close, lower CLK_MHZ rather than the DUT RTL:
+#   make bit CLK_MHZ=140     # overspeed the board via the MMCM
+#   make bit CLK_MHZ=75      # or divide down
+# then `make flash` as usual. HW_CLK_HZ = the DESIGN clock (the UART/7-seg
+# dividers track it; the wire stays 115200).
 CLK_MHZ    ?= 100
 export CLK_MHZ
+OSC_MHZ    ?= 100
+export OSC_MHZ
 
 # Retiming (experimental; default = Vivado's auto, which performs NO
 # retiming on 7-series). The design is fully sync-reset, so every register
@@ -116,6 +123,7 @@ DUT_SOURCES = \
 RTL_SOURCES = \
 	defines.v \
 	rtl/hw_top.v \
+	rtl/clk_mmcm.v \
 	rtl/uart_tx.v \
 	rtl/uart_rx.v \
 	rtl/link.v \
@@ -143,6 +151,7 @@ TB_LINK = \
 TB_HW_TOP = \
 	defines.v \
 	rtl/hw_top.v \
+	rtl/clk_mmcm.v \
 	rtl/uart_tx.v \
 	rtl/uart_rx.v \
 	rtl/link.v \
@@ -200,8 +209,11 @@ unit-sweep:
 	bash unit_sweep.sh
 
 # Lint/compile the harness RTL with Icarus (no Vivado needed).
+# CLK_MMCM_BYPASS: Icarus has no MMCM model - clk_mmcm collapses to a plain
+# wire (the TBs drive the design clock directly, the sim semantics are
+# unchanged).
 check:
-	$(COMPILER) -Wall $(DUT_DEFS) -tnull $(RTL_SOURCES)
+	$(COMPILER) -Wall -DCLK_MMCM_BYPASS $(DUT_DEFS) -tnull $(RTL_SOURCES)
 
 # Simulate the units with Icarus (fast; no Vivado needed).
 sim:
@@ -212,7 +224,7 @@ sim:
 	vvp $(BUILD)/tb_uart_rx
 	$(COMPILER) -Wall $(DUT_DEFS) -o $(BUILD)/tb_link $(TB_LINK)
 	vvp $(BUILD)/tb_link
-	$(COMPILER) -Wall $(DUT_DEFS) -DSIM_BAUD=$(SIM_BAUD) -DSIM_REFRESH=$(SIM_REFRESH) -o $(BUILD)/tb_hw_top $(TB_HW_TOP)
+	$(COMPILER) -Wall $(DUT_DEFS) -DCLK_MMCM_BYPASS -DSIM_BAUD=$(SIM_BAUD) -DSIM_REFRESH=$(SIM_REFRESH) -o $(BUILD)/tb_hw_top $(TB_HW_TOP)
 	vvp $(BUILD)/tb_hw_top
 
 # Binary-protocol self-test against the board (default TTY=/dev/ttyUSB1):

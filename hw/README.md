@@ -114,6 +114,45 @@ slow corner:
 | fpu_mul (builtin `*` → DSP48) | **158 MHz** | 397 | 394 | 2 |
 | fpu_mul (netlist `mult_24x24`) | **158 MHz** | 1240 | 779 | 0 |
 
+### Testing at frequencies higher than the board's oscillator (e.g. 140 MHz)
+
+The board oscillator is fixed at 100 MHz, but the design can run faster
+than the board's crystal: when `CLK_MHZ` (the design clock) differs from
+`OSC_MHZ` (the oscillator, board-fixed), `rtl/clk_mmcm.v` converts the pad
+clock with the chip's MMCM (`MMCME2_ADV` hard macro) — no external
+circuitry, no board change. `tcl/project.tcl` solves the (M, D, O) plan
+inside the 7-series limits (Fvco 600–1200 MHz, M 2–64, D 1–106, O 2–128)
+and ships it to the macro as defines; the tool derives the design clock
+from the macro's parameters (`report_clocks`: `clk_fast` at 7.143 ns for
+140 MHz), and the primary `create_clock` stays on the oscillator:
+
+| oscillator → design | M | D | O | Fvco |
+|---|---|---|---|---|
+| 100 → **140** MHz | 7 | 1 | 5 | 700 MHz |
+| 100 → 150 MHz | 6 | 1 | 4 | 600 MHz |
+| 100 → 200 MHz | 6 | 1 | 3 | 600 MHz |
+| 100 → 75 MHz (down) | 6 | 1 | 8 | 600 MHz |
+
+140 MHz is a specifically MMCM-reachable target: the 7-series **PLL**
+VCO is 800–1200 MHz = 100×M (M ∈ 8..12), and none of those divides by an
+integer O into exactly 140 MHz.
+
+- `hw_top` clocks all logic off the MMCM output and extends the
+  synchronous reset with `~locked` (the macro locks ~50 us after
+  configuration; the FPU pipelines are then flushed by replay's idle row,
+  exactly as after every reset — the units have no reset of their own).
+- Icarus has no MMCM model, so `check`/`sim` define `CLK_MMCM_BYPASS`
+  (the module collapses to a plain wire and the TBs drive the design
+  clock directly — sim semantics unchanged). The same define is used in
+  the ratio-1 build (CLK_MHZ = OSC_MHZ), so the default 100 MHz
+  bitstream costs no MMCM site.
+- Verified with Vivado 2026.2: 140 MHz **closes timing in
+  both backends** — netlist WNS +0.232 ns / WHS +0.059 ns, DSP
+  WNS +0.037 ns (the whole-board worst path is the harness link chain,
+  ceiling ~143–144 MHz) — with 0 critical warnings. One command:
+  `make hw-run CLK_MHZ=140` (build + flash + the full regression at
+  140 MHz).
+
 The runs use the measurement wrapper `rtl/unit_top.v` (top =
 `fpu_mul_unit_top` / `fpu_add_unit_top`) rather than the bare unit, for two
 tool-forced reasons:
@@ -215,6 +254,7 @@ logic, which adds its own arcs on top.
 | `link.v` | the binary protocol: 11-byte request collector + checksum (running 8-bit sum, one add per received byte — so the decode stage only compares), response build, the 16-bit command counter (`cmd_cnt`). The request-checksum compare, the decode and the response build are separate registered stages — the un-pipelined version failed the 100 MHz setup check (14 levels / 11.1 ns), and the 10-byte combinational checksum tree was the last WNS (fixed by the running sum) |
 | `replay.v` | row RAM (`ROWS`×73: unit bit + `a` + `b` + byte 9) + write pointer; the EXEC run: feeds rows into the DUT that owns each row (the unit-bit mux) at 1/cycle, captures results 1/cycle `PIPE_STAGES` edges behind into the result RAM (`ROWS`×36), streams them to the link |
 | `seg7.v` | 4-digit time-multiplexed hex display driver (the command counter), 250 Hz full-frame refresh, active-LOW segments/anodes, `an[0]` = rightmost digit |
+| `clk_mmcm.v` | oscillator → design-clock converter: the 7-series MMCM (`MMCME2_ADV`) when `CLK_MHZ ≠ OSC_MHZ` (the (M,D,O) plan arrives as defines from `tcl/project.tcl`), a plain wire under `CLK_MMCM_BYPASS` (Icarus sim and the ratio-1 build) |
 | `unit_top.v` | the Fmax-measurement wrapper (see "Standalone units" below): instantiates one FPU unit, drives its inputs from an internal LFSR, captures its outputs into sink registers (kept live via an `alive_q` watchdog bit) — exposes only `clk` + `alive_q`, no data pins |
 
 The DUTs come straight from the project: `../rtl/fpu_mul.v`,
@@ -276,10 +316,12 @@ Run from `hw/`. Board targets need a flashed board and default to
 
 Knobs: `VIVADO`, `VIVADO_LAB`, `TTY`, `BAUD` (115200 on the board — don't
 change it for board targets), `MULTIPLIER` (**`netlist`** default | **`dsp`**
-— the backend is a build knob, no RTL change), `CLK_MHZ` (default 100; if a
-build ever doesn't close, lower the constraint — never the DUT RTL),
-`LINK_N`/`COUNTER_N`/`RAM_N`/`RAM_ROWS`/`FUZZ_N`, and the sim-only
-`SIM_BAUD`/`SIM_REFRESH`.
+— the backend is a build knob, no RTL change), `CLK_MHZ` (default 100 = the
+design clock; `CLK_MHZ=140` runs the design faster than the board's
+oscillator via the on-chip MMCM, see the section above; if a build ever
+doesn't close, lower it — never the DUT RTL), `OSC_MHZ` (the board oscillator, default 100 — board-fixed; only
+matters when `CLK_MHZ ≠ OSC_MHZ`), `LINK_N`/`COUNTER_N`/`RAM_N`/`RAM_ROWS`/
+`FUZZ_N`, and the sim-only `SIM_BAUD`/`SIM_REFRESH`.
 
 ## Quick start
 

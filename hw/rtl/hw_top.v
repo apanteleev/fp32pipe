@@ -44,11 +44,14 @@
 //=============================================================================
 
 module hw_top #(
-    // Basys 3 100 MHz oscillator (pin W5). The Vivado build may override it
-    // with `HW_CLK_HZ (verilog_define, tcl/project.tcl: CLK_MHZ=75 -> 75 MHz):
-    // every divider in this top derives from CLOCK_HZ, so the wire rate
-    // (115200) is unchanged. Icarus sims pass an explicit parameter at
-    // instantiation, so the default never matters there.
+    // The DESIGN clock (what this top runs on). The Vivado build sets it
+    // with `HW_CLK_HZ (verilog_define, tcl/project.tcl: CLK_MHZ=140 ->
+    // 140 MHz): every divider in this top derives from CLOCK_HZ, so the
+    // wire rate (115200) is unchanged. The board oscillator on W5 is the
+    // separate OSC_MHZ (fixed 100); when the two differ, the on-chip MMCM
+    // (clk_mmcm) converts it. Icarus sims pass an explicit parameter at
+    // instantiation (and bypass the MMCM), so the default never matters
+    // there.
 `ifdef HW_CLK_HZ
     parameter CLOCK_HZ   = `HW_CLK_HZ,
 `else
@@ -60,7 +63,8 @@ module hw_top #(
                                           // both use 64 - the sim may pick a smaller
                                           // value to exercise the pointer wrap)
 ) (
-    input  wire       clk,      // board clock, 100 MHz
+    input  wire       clk,      // board oscillator (W5, OSC_MHZ); the MMCM
+                                // (clk_mmcm) converts it to the design clock
     input  wire       rst_btn,  // board reset button (btnC); active-HIGH
     output wire [6:0] seg,      // 7-seg segments CA..CG (a..g), active-LOW
     output wire       dp,       // 7-seg decimal point DP (always off)
@@ -69,13 +73,36 @@ module hw_top #(
     input  wire       uart_rx_i // UART RX <- FTDI bridge, pin B18 (manual: "UART RXD")
 );
 
+    //=========================================================================
+    // Design clock: everything in this top (DUTs, link, UART, 7-seg) runs on
+    // clk_fast = CLOCK_HZ. The pad oscillator (clk, W5) is OSC_MHZ (the
+    // board's fixed 100 MHz); when the two differ, the chip's MMCM converts
+    // it (rtl/clk_mmcm.v - the (M,D,O) plan is a build knob, tcl/project.tcl:
+    // CLK_MHZ vs OSC_MHZ). In Icarus sim CLK_MMCM_BYPASS makes clk_mmcm a
+    // plain wire, so the TBs drive the design clock directly and the sim
+    // semantics are unchanged.
+    //
     // Reset convention: the FPU units have NO reset (their registers start
     // undefined and are flushed by the first enabled row - replay pushes one
     // idle row after each reset, see rtl/replay.v). The harness units use a
     // synchronous, active-HIGH reset (sampled at the clock edge), which keeps
     // every register a retiming candidate. The board button is active-HIGH
-    // (measured on the physical board, 2026-12-06), no inversion.
-    wire reset = rst_btn;
+    // (measured on the physical board, 2026-12-06), no inversion; the reset
+    // is extended by the MMCM's LOCKED (quasi-static, ~50 us after
+    // configuration) so nothing runs on clk_fast before the converted clock
+    // is stable - the FPU pipeline is then flushed by replay's idle row, as
+    // after every reset.
+    //=========================================================================
+    wire clk_fast;      // design clock (CLOCK_HZ)
+    wire mmcm_locked;   // 1 once the MMCM has locked
+
+    clk_mmcm u_clk (
+        .clk_in  (clk),
+        .clk_out (clk_fast),
+        .locked  (mmcm_locked)
+    );
+
+    wire reset = rst_btn | ~mmcm_locked;
 
     //=========================================================================
     // UART RX - 8N1 receive from the host (see rtl/uart_rx.v).
@@ -92,7 +119,7 @@ module hw_top #(
         .CLOCK_HZ (CLOCK_HZ),
         .BAUD     (BAUD)
     ) u_rx (
-        .clk       (clk),
+        .clk       (clk_fast),
         .reset     (reset),
         .rx        (uart_rx_i),
         .byte_v    (byte_v),
@@ -133,7 +160,7 @@ module hw_top #(
     wire [3:0]  dut_flg;
 
     fpu_mul u_mul (
-        .clk            (clk),
+        .clk            (clk_fast),
         .valid_in       (mul_en),
         .op1_in         (mul_a),
         .op2_in         (mul_b),
@@ -151,14 +178,14 @@ module hw_top #(
     // outputs - the idle-hold contract is preserved.)
     reg [31:0] mul_res;
     reg [3:0]  mul_flg;
-    always @(posedge clk)
+    always @(posedge clk_fast)
     begin
         mul_res <= mul_res_dut;
         mul_flg <= mul_flg_dut;
     end
 
     fpu_add u_add (
-        .clk            (clk),
+        .clk            (clk_fast),
         .valid_in       (add_valid),
         .operation_in   (add_op),
         .op1_in         (add_a),
@@ -195,7 +222,7 @@ module hw_top #(
     wire        fr_take;
 
     replay #(.ROWS(ROWS)) u_replay (
-        .clk      (clk),
+        .clk      (clk_fast),
         .reset    (reset),
         .wr_valid (wr_valid),
         .wr_row   (wr_row),
@@ -237,7 +264,7 @@ module hw_top #(
     wire [15:0] cmd_cnt;   // link -> 7-seg display (see the Monitoring block)
 
     link #(.ROWS(ROWS)) u_link (
-        .clk      (clk),
+        .clk      (clk_fast),
         .reset    (reset),
         .byte_v   (byte_v),
         .byte_d   (rdata),
@@ -276,7 +303,7 @@ module hw_top #(
     // Dark while reset is held.
     //=========================================================================
     seg7 #(.CLOCK_HZ(CLOCK_HZ), .REFRESH_HZ(REFRESH_HZ)) u_disp (
-        .clk   (clk),
+        .clk   (clk_fast),
         .reset (reset),
         .data  (cmd_cnt),
         .seg   (seg),
@@ -291,7 +318,7 @@ module hw_top #(
         .CLOCK_HZ (CLOCK_HZ),
         .BAUD     (BAUD)
     ) u_tx (
-        .clk    (clk),
+        .clk    (clk_fast),
         .reset  (reset),
         .start  (tx_start),
         .data   (tx_data),
