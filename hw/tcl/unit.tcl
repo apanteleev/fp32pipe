@@ -19,7 +19,8 @@
 #     standard only - no pin) and drives/captures all of the unit's data
 #     ports with internal LFSR glue (see unit_top.v for the design). The
 #     report is the unit's internal FF-to-FF ceiling - not the harness'
-#     (the harness link/counter chain was the 144/143 MHz worst path) -
+#     (the harness link/counter chain used to be the 144/143 MHz worst path,
+#     before the request decode was pipelined; see rtl/link.v) -
 #     plus ~108 FFs / ~9 LUTs of glue, stated in the docs;
 #   - no bitstream is written (utilization + timing are all that's needed).
 #

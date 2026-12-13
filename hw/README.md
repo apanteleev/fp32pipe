@@ -89,11 +89,12 @@ behavior at small `ROWS` (8, to exercise the wrap cheaply).
 ### Resource usage
 
 When the entire design (adder, multiplier, test harness) is synthesized together,
-it fits comfortably on the xc7a35t at the board's maximum 100 MHz with a good
-margin, actual ceiling is over 140 MHz:
+it fits comfortably on the xc7a35t: the whole-board design closes timing at
+**150 MHz** in both multiplier configurations (the design clock is generated
+from the board's 100 MHz oscillator by the on-chip MMCM — see below):
 
-- Netlist multiplier **2368 LUTs / 1516 FFs / 0 DSP**;
-- DSP multiplier **1535 LUTs / 1133 FFs / 2 DSP48E1**.
+- Netlist multiplier **2404 LUTs / 1561 FFs / 0 DSP**;
+- DSP multiplier **1560 LUTs / 1180 FFs / 2 DSP48E1**.
 
 Searching for the true maximum frequency of the entire design is not valuable
 because it wouldn't run on the board anyway, so the FPU multiplier and adder
@@ -101,8 +102,9 @@ can also be synthesized separately, see the next section.
 
 ### Standalone units (no harness)
 
-The numbers above are the whole board design; the worst path near the ceiling
-was the harness `u_link` chain, so they understate the FPU's own ceiling. To
+The numbers above are the whole board design (harness + both DUTs in one
+P&R); the unit-sweep numbers below measure each FPU unit in isolation,
+which is the cleaner ceiling for the unit logic itself. To
 measure the units themselves, `make unit-sweep` builds each unit as the top of
 its own Vivado run (`xc7a35tcpg236-1`, same tool and speed grade, retiming
 off, no bitstream) and bisects the highest MHz that still meets timing at the
@@ -114,7 +116,7 @@ slow corner:
 | fpu_mul (builtin `*` → DSP48) | **158 MHz** | 397 | 394 | 2 |
 | fpu_mul (netlist `mult_24x24`) | **158 MHz** | 1240 | 779 | 0 |
 
-### Testing at frequencies higher than the board's oscillator (e.g. 140 MHz)
+### Testing at frequencies higher than the board's oscillator (e.g. 150 MHz)
 
 The board oscillator is fixed at 100 MHz, but the design can run faster
 than the board's crystal: when `CLK_MHZ` (the design clock) differs from
@@ -123,13 +125,13 @@ clock with the chip's MMCM (`MMCME2_ADV` hard macro) — no external
 circuitry, no board change. `tcl/project.tcl` solves the (M, D, O) plan
 inside the 7-series limits (Fvco 600–1200 MHz, M 2–64, D 1–106, O 2–128)
 and ships it to the macro as defines; the tool derives the design clock
-from the macro's parameters (`report_clocks`: `clk_fast` at 7.143 ns for
-140 MHz), and the primary `create_clock` stays on the oscillator:
+from the macro's parameters (`report_clocks`: `clk_fast` at 6.667 ns for
+150 MHz), and the primary `create_clock` stays on the oscillator:
 
 | oscillator → design | M | D | O | Fvco |
 |---|---|---|---|---|
-| 100 → **140** MHz | 7 | 1 | 5 | 700 MHz |
-| 100 → 150 MHz | 6 | 1 | 4 | 600 MHz |
+| 100 → **150** MHz | 6 | 1 | 4 | 600 MHz |
+| 100 → 140 MHz | 7 | 1 | 5 | 700 MHz |
 | 100 → 200 MHz | 6 | 1 | 3 | 600 MHz |
 | 100 → 75 MHz (down) | 6 | 1 | 8 | 600 MHz |
 
@@ -146,12 +148,12 @@ integer O into exactly 140 MHz.
   clock directly — sim semantics unchanged). The same define is used in
   the ratio-1 build (CLK_MHZ = OSC_MHZ), so the default 100 MHz
   bitstream costs no MMCM site.
-- Verified with Vivado 2026.2: 140 MHz **closes timing in
-  both backends** — netlist WNS +0.232 ns / WHS +0.059 ns, DSP
-  WNS +0.037 ns (the whole-board worst path is the harness link chain,
-  ceiling ~143–144 MHz) — with 0 critical warnings. One command:
-  `make hw-run CLK_MHZ=140` (build + flash + the full regression at
-  140 MHz).
+- Verified with Vivado 2026.2: 150 MHz **closes timing in both
+  backends** — netlist WNS +0.182 ns / WHS +0.101 ns, DSP WNS +0.313 ns
+  / WHS +0.079 ns — with 0 critical warnings, and **both backends pass
+  the full ten-suite regression in silicon** at 150 MHz
+  (`make hw-run CLK_MHZ=150` / `... MULTIPLIER=dsp`; build + flash +
+  all suites, one PASS/FAIL table each).
 
 The runs use the measurement wrapper `rtl/unit_top.v` (top =
 `fpu_mul_unit_top` / `fpu_add_unit_top`) rather than the bare unit, for two
@@ -317,7 +319,7 @@ Run from `hw/`. Board targets need a flashed board and default to
 Knobs: `VIVADO`, `VIVADO_LAB`, `TTY`, `BAUD` (115200 on the board — don't
 change it for board targets), `MULTIPLIER` (**`netlist`** default | **`dsp`**
 — the backend is a build knob, no RTL change), `CLK_MHZ` (default 100 = the
-design clock; `CLK_MHZ=140` runs the design faster than the board's
+design clock; `CLK_MHZ=150` runs the design faster than the board's
 oscillator via the on-chip MMCM, see the section above; if a build ever
 doesn't close, lower it — never the DUT RTL), `OSC_MHZ` (the board oscillator, default 100 — board-fixed; only
 matters when `CLK_MHZ ≠ OSC_MHZ`), `LINK_N`/`COUNTER_N`/`RAM_N`/`RAM_ROWS`/

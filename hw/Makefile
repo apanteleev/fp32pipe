@@ -29,11 +29,11 @@ COMPILER   = iverilog
 # Build clock (MHz) = the DESIGN clock the FPU + harness run at (the
 # default is the board oscillator's 100 MHz). The board oscillator (W5) is
 # OSC_MHZ (fixed by the board); when the two differ the chip's MMCM
-# converts it - tcl/project.tcl solves the (M, D, O) plan (100 -> 140 MHz
-# = M=7, D=1, O=5, Fvco 700 MHz; the tool derives the design clock from the
-# macro's parameters, the create_clock stays on the oscillator). If a build
-# does not close, lower CLK_MHZ rather than the DUT RTL:
-#   make bit CLK_MHZ=140     # overspeed the board via the MMCM
+# converts it - tcl/project.tcl solves the (M, D, O) plan (100 -> 150 MHz
+# = M=6, D=1, O=4, Fvco 600 MHz; the tool derives the design clock from
+# the macro's parameters, the create_clock stays on the oscillator). If a
+# build does not close, lower CLK_MHZ rather than the DUT RTL:
+#   make bit CLK_MHZ=150     # overspeed the board via the MMCM
 #   make bit CLK_MHZ=75      # or divide down
 # then `make flash` as usual. HW_CLK_HZ = the DESIGN clock (the UART/7-seg
 # dividers track it; the wire stays 115200).
@@ -183,7 +183,8 @@ flash:
 # every top-level IO on a pad) and drives/captures the unit's data ports
 # with internal LFSR glue, so the report is the unit's internal FF-to-FF
 # ceiling (+ ~108 FFs / ~9 LUTs of glue, see unit_top.v), not the harness'
-# (the harness link/counter chain was the 144/143 MHz worst path).
+# (the harness link/counter chain used to be the worst path - 144/143 MHz -
+# until the request decode was pipelined; see rtl/link.v).
 #   make unit-bit UNIT=fpu_add                  # one run (CLK_MHZ default 100)
 #   make unit-bit UNIT=fpu_mul MULTIPLIER=dsp CLK_MHZ=160
 # UNIT is fpu_mul|fpu_add; MULTIPLIER=netlist|dsp applies to fpu_mul only.

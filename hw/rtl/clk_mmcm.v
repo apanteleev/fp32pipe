@@ -7,7 +7,7 @@
 // clk_mmcm - board-oscillator -> design-clock converter (7-series MMCM).
 //
 // The Basys 3 oscillator on pin W5 is a fixed 100 MHz, but the design may
-// run faster (e.g. 140 MHz). This module converts the pad clock to the
+// run faster (e.g. 150 MHz). This module converts the pad clock to the
 // design clock with the chip's MMCM hard macro:
 //
 //   Fvco = Fin * M / D         (must sit in 600..1200 MHz, xc7a35t -1)

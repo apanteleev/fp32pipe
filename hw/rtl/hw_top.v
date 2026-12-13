@@ -45,8 +45,8 @@
 
 module hw_top #(
     // The DESIGN clock (what this top runs on). The Vivado build sets it
-    // with `HW_CLK_HZ (verilog_define, tcl/project.tcl: CLK_MHZ=140 ->
-    // 140 MHz): every divider in this top derives from CLOCK_HZ, so the
+    // with `HW_CLK_HZ (verilog_define, tcl/project.tcl: CLK_MHZ=150 ->
+    // 150 MHz): every divider in this top derives from CLOCK_HZ, so the
     // wire rate (115200) is unchanged. The board oscillator on W5 is the
     // separate OSC_MHZ (fixed 100); when the two differ, the on-chip MMCM
     // (clk_mmcm) converts it. Icarus sims pass an explicit parameter at

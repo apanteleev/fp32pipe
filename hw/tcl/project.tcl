@@ -50,10 +50,10 @@ create_project hw_basys3 $proj -part xc7a35tcpg236-1 -force
 # Clock plan: the board oscillator (W5) is OSC_MHZ (fixed by the board,
 # default 100 MHz); the design runs at CLK_MHZ (default: the same). When the
 # two differ, the chip's MMCM (rtl/clk_mmcm.v) converts the pad clock to the
-# design clock - the (M, D, O) plan below, e.g. 100 -> 140 MHz is M=7, D=1,
-# O=5 (Fvco = 700 MHz). If a build does not close, lower CLK_MHZ instead of
+# design clock - the (M, D, O) plan below, e.g. 100 -> 150 MHz is M=6, D=1,
+# O=4 (Fvco = 600 MHz). If a build does not close, lower CLK_MHZ instead of
 # changing the DUT RTL.
-#   make bit CLK_MHZ=140     # overspeed the board via the MMCM
+#   make bit CLK_MHZ=150     # overspeed the board via the MMCM
 #   make bit CLK_MHZ=75      # or divide down
 # The PRIMARY clock constraint is the OSCILLATOR (on [get_ports clk]); the
 # tool derives the MMCM output clock from the macro's parameters. hw_top's
@@ -154,7 +154,7 @@ if {$clk_mhz == $osc_mhz} {
 } else {
     set plan [mmcm_plan $osc_mhz $clk_mhz]
     if {$plan eq ""} {
-        error "no 7-series MMCM plan for oscillator $osc_mhz MHz -> design $clk_mhz MHz (limits: Fvco 600-1200 MHz, M 2-64, D 1-106, O 2-128; e.g. 140 MHz = M=7, O=5)"
+        error "no 7-series MMCM plan for oscillator $osc_mhz MHz -> design $clk_mhz MHz (limits: Fvco 600-1200 MHz, M 2-64, D 1-106, O 2-128; e.g. 150 MHz = M=6, O=4)"
     }
     lappend defs "CLKMMCM_M=[lindex $plan 0]"
     lappend defs "CLKMMCM_D=[lindex $plan 1]"

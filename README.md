@@ -145,7 +145,7 @@ act
 
 ## Hardware verification
 
-Both units were successfully verified in silicon on a **Digilent Basys 3** board (AMD Artix 7, XC7A35T) using a variety of deterministic and random tests in both multiplier configurations (the LUT `mult_24x24` netlist and the DSP-inferred `*`), both at the board's 100 MHz oscillator clock and at **140 MHz** — the higher frequency is generated from the 100 MHz crystal by the on-chip MMCM (see `hw/README.md`, "Testing at frequencies higher than the board's oscillator"). With the test harness, the design meets its 140 MHz timing in both multiplier configurations.
+Both units were successfully verified in silicon on a **Digilent Basys 3** board (AMD Artix 7, XC7A35T) using a variety of deterministic and random tests in both multiplier configurations (the LUT `mult_24x24` netlist and the DSP-inferred `*`), both at the board's 100 MHz oscillator clock and at **150 MHz** — the higher frequency is generated from the 100 MHz crystal by the on-chip MMCM (see `hw/README.md`, "Testing at frequencies higher than the board's oscillator"). With the test harness, the design meets its 150 MHz timing in both multiplier configurations.
 
 Resource utilization and frequency ceiling per unit, when synthesized separately on the same device (Vivado 2026.2, slow process corner, including a small measurement wrapper — see `hw/README.md`):
 

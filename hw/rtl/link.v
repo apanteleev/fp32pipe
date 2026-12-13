@@ -75,7 +75,12 @@
 // accumulated per received byte (chk_run), so the decode stage only carries
 // an 8-bit comparator, not the 10-byte adder tree (which was the WNS: the
 // un-pipelined version measured 14 logic levels / 11.1 ns and failed setup;
-// the registered version closed 100 MHz). The FSM is otherwise
+// the registered version closed 100 MHz). The request decode is additionally
+// pipelined into a register stage (dec_*_r): the FSM reads a REGISTERED
+// decode, never the live combinational one - the un-registered version's
+// WNS at 150 MHz was the req[] -> exec_ok range check -> FSM -> d_res
+// capture-enable chain (9 logic levels, -0.286 ns on the DSP backend; see
+// "Decode pipeline register" below). The FSM is otherwise
 // clock-frequency independent (a pure byte-in / byte-out protocol layer
 // between uart_rx and uart_tx; the row write is a registered handshake, not
 // an extra FSM stage).
@@ -277,6 +282,51 @@ module link #(
     end
 
     //=========================================================================
+    // Decode pipeline register (stage 1.5): the combinational decode above
+    // is LATCHED here, one cycle after req_valid_r, and the FSM below reads
+    // the REGISTERED decode (dec_*_r), never the live combinational one.
+    //
+    // This is the third pipelining of the request path (after the running
+    // checksum and the decode -> S_PREP split): the un-registered version's
+    // WNS at 150 MHz was the req[] -> exec_ok range check -> FSM -> d_res
+    // capture-enable chain (9 logic levels, -0.286 ns on the DSP backend).
+    // Registering the decode splits it into two registered halves:
+    //   req[]/chk_run -> decode logic -> dec_*_r   (the range check, ~4 levels)
+    //   dec_*_r       -> FSM next-state / enables   (shallow: the FSM reads
+    //                                                a register, not the
+    //                                                live decode)
+    // Cost: one cycle of request->response latency - invisible on the wire
+    // (115200 baud holds each byte ~13000 design cycles) - and ~48 FFs.
+    //
+    // Alignment: dec_valid_r is req_valid_r delayed one cycle, so when it is
+    // high the dec_*_r registers hold exactly the decode of the request whose
+    // 11th byte was latched the cycle before req_valid_r rose. req[] and
+    // chk_run are stable while req_valid_r is high (the next frame's first
+    // byte is ~13000 cycles away on the wire), so the capture is race-free -
+    // the same argument that makes wr_row/exec_idx safe combinationally.
+    //=========================================================================
+    reg         dec_valid_r;
+    reg  [2:0] dec_act_r;
+    reg  [7:0] dec_status_r;
+    reg  [31:0] dec_res_r;
+    reg  [3:0] dec_flg_r;
+
+    always @(posedge clk)
+        if (reset) begin
+            dec_valid_r  <= 1'b0;
+            dec_act_r    <= ACT_PING;
+            dec_status_r <= 8'd0;
+            dec_res_r    <= 32'd0;
+            dec_flg_r    <= 4'd0;
+        end else begin
+            dec_valid_r  <= req_valid_r;
+            dec_act_r    <= dec_act;
+            dec_status_r <= dec_status;
+            dec_res_r    <= dec_res;
+            dec_flg_r    <= dec_flg;
+        end
+
+    //=========================================================================
     // Send pipeline (4 states):
     //
     //   S_IDLE  - wait for a request (or a queued BUSY); latch the decoded
@@ -360,8 +410,8 @@ module link #(
                     d_flg     <= 4'd0;
                     st        <= S_PREP;
                 end
-                else if (req_valid_r) begin
-                    if (dec_act == ACT_RESET) begin
+                else if (dec_valid_r) begin
+                    if (dec_act_r == ACT_RESET) begin
                         // Monitoring: report the counter (the reset itself is
                         // NOT counted), then clear it. The response carries
                         // the value just latched, so the two never race.
@@ -371,7 +421,7 @@ module link #(
                         cmd_cnt  <= 16'd0;
                         st       <= S_PREP;
                     end
-                    else if (dec_act == ACT_EXEC) begin
+                    else if (dec_act_r == ACT_EXEC) begin
                         // start the run (the exec_start pulse and
                         // the start/count are the combinational wires below,
                         // valid this decode cycle - replay latches them in
@@ -388,16 +438,16 @@ module link #(
                         // latch the decoded response (stage 1); count only
                         // the requests that will be answered OK (PING/SNAP/
                         // WCLR/WROW_ADD/WROW_MUL)
-                        d_status <= dec_status;
-                        if (dec_act == ACT_SNAP) begin
+                        d_status <= dec_status_r;
+                        if (dec_act_r == ACT_SNAP) begin
                             d_res  <= dut_res;      // current DUT outputs
                             d_flg  <= dut_flg;      // (idle-hold contract)
                         end
                         else begin
-                            d_res  <= dec_res;
-                            d_flg  <= dec_flg;
+                            d_res  <= dec_res_r;
+                            d_flg  <= dec_flg_r;
                         end
-                        if (dec_status == `ST_OK)
+                        if (dec_status_r == `ST_OK)
                             cmd_cnt <= cmd_cnt + 16'd1;
                         st       <= S_PREP;
                     end
@@ -409,7 +459,7 @@ module link #(
                 // it on fr_* until fr_take). A request completing here is
                 // queued the same way as in S_SEND (defensive BUSY, served
                 // after the DONE frame).
-                if (req_valid_r)
+                if (dec_valid_r)
                     busy_pend <= 1'b1;      // defensive: request mid-stream
                 if (fr_valid) begin
                     d_status  <= fr_status; // ST_OK (result) / ST_DONE (last)
@@ -422,7 +472,7 @@ module link #(
         //-------------------------------------------------------------------
             S_PREP: begin
                 // build the 7 response bytes: status, res LE, flg, chk
-                if (req_valid_r)
+                if (dec_valid_r)
                     busy_pend <= 1'b1;      // defensive: request mid-frame
                 cur[0] <= d_status;
                 cur[1] <= d_res[7:0];
@@ -438,7 +488,7 @@ module link #(
             end
         //-------------------------------------------------------------------
             S_SEND: begin
-                if (req_valid_r)
+                if (dec_valid_r)
                     busy_pend <= 1'b1;      // defensive: request while in flight
                 if (byte_go && !tx_busy) begin
                     byte_go <= 1'b0;        // the byte just finished
@@ -476,26 +526,26 @@ module link #(
     //=========================================================================
     // The row-RAM write path: one write per accepted WROW_ADD or WROW_MUL.
     //
-    // Active for exactly the S_IDLE decode cycle (req_valid_r high, the 11
-    // slots stable), so replay.v stores the row at the pointer and advances
-    // it at the same edge the link latches the ACK payload (d_res = the
-    // pre-write wptr - both sides read the same register value, no race).
-    // A BAD_CHK WROW_ADD/WROW_MUL decodes as ACT_PING (the checksum fails
-    // first) and a busy request never gets this far, so neither reaches the
-    // write port: the row is not stored and the pointer holds (the host
-    // re-sends that one row).
+    // Active for exactly the one cycle dec_valid_r is high (the registered
+    // decode of the request whose 11th byte was latched the cycle before
+    // req_valid_r rose), so replay.v stores the row at the pointer and
+    // advances it at the same edge the link latches the ACK payload
+    // (d_res = the pre-write wptr - both sides read the same register
+    // value, no race). A BAD_CHK WROW_ADD/WROW_MUL decodes as ACT_PING
+    // (the checksum fails first) and a busy request never gets this far, so
+    // neither reaches the write port: the row is not stored and the pointer
+    // holds (the host re-sends that one row).
+    //
+    // The enables read the REGISTERED decode (dec_act_r): with the decode
+    // pipelined (stage 1.5 above), dec_act_r is a register, so the
+    // range-check carry chain can no longer reach these paths combinationally
+    // - the concern that motivated the primitive chk_ok/cmd conditions in
+    // the un-pipelined version is gone. (dec_act_r == ACT_WROW_ADD is
+    // value-identical to chk_ok && (cmd == CMD_WROW_ADD || cmd ==
+    // CMD_WROW_MUL); likewise ACT_WCLR / ACT_EXEC with exec_ok.)
     //=========================================================================
-    // NB: these side-effect enables are computed from the PRIMITIVE decode
-    // conditions (chk_ok && cmd == CMD_x) rather than from the shared dec_act
-    // mux. dec_act is a mux over every command branch (the EXEC branch carries
-    // the range-check carry chain), so reading it put that chain onto every
-    // side-effect path - the WROW_ADD/WROW_MUL write-enable was the design's WNS at 100 MHz.
-    // The primitive conditions are value-identical (dec_act == ACT_WROW_ADD <=>
-    // chk_ok && (cmd == CMD_WROW_ADD || cmd == CMD_WROW_MUL), and likewise for
-    // WCLR / EXEC with exec_ok) but keep each enable's fan-in shallow.
-    wire wrow_go = (st == S_IDLE) && !busy_pend && req_valid_r && chk_ok
-                  && ((cmd == `CMD_WROW_ADD) || (cmd == `CMD_WROW_MUL));
-    wire wclr_go = (st == S_IDLE) && !busy_pend && req_valid_r && chk_ok && (cmd == `CMD_WCLR);
+    wire wrow_go = (st == S_IDLE) && !busy_pend && dec_valid_r && (dec_act_r == ACT_WROW_ADD);
+    wire wclr_go = (st == S_IDLE) && !busy_pend && dec_valid_r && (dec_act_r == ACT_WCLR);
 
     assign wr_valid = wrow_go;
     assign wr_row   = {(cmd == `CMD_WROW_MUL), a, b, req[9]};
@@ -506,14 +556,16 @@ module link #(
 
     //=========================================================================
     // The EXEC run control: the same one-decode-cycle rule as the
-    // write path - exec_start is high for the S_IDLE decode cycle only (the
-    // request is accepted, so the range check has passed: 1 <= count,
-    // start + count <= ROWS, ex = 0), and replay.v - which is in its own
+    // write path - exec_start is high for the one cycle dec_valid_r is
+    // high (the request is accepted, so the range check has passed:
+    // 1 <= count, start + count <= ROWS, ex = 0 - encoded in
+    // dec_act_r == ACT_EXEC), and replay.v - which is in its own
     // S_IDLE state - latches exec_start / exec_idx / exec_cnt at that edge.
-    // a and b are stable while req_valid_r is high (all 11 slots latched),
+    // a and b are stable while dec_valid_r is high (all 11 slots latched,
+    // the next frame's first byte is ~13000 design cycles away on the wire),
     // so the presentation is race-free, like wr_row.
     //=========================================================================
-    wire exec_go = (st == S_IDLE) && !busy_pend && req_valid_r && chk_ok && (cmd == `CMD_EXEC) && exec_ok;
+    wire exec_go = (st == S_IDLE) && !busy_pend && dec_valid_r && (dec_act_r == ACT_EXEC);
 
     assign exec_start = exec_go;
     assign exec_idx   = a[7:0];      // start row (a <= ROWS - 1 < 256)
