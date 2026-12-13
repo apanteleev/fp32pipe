@@ -1,0 +1,26 @@
+*.o
+*.vpi
+*.vvp
+
+# synthesis artifacts (Yosys/ABC)
+abc.history
+
+# generated test vectors
+test/out/
+__pycache__/
+
+# Vivado build artifacts (hw/)
+hw/build/
+# Vivado batch-mode leftovers (dropped in the cwd of `make bit`/`flash`)
+hw/vivado.jou
+hw/vivado.log
+hw/vivado_lab.jou
+hw/vivado_lab.log
+hw/vivado_*.backup.jou
+hw/vivado_*.backup.log
+hw/vivado_lab_*.backup.jou
+hw/vivado_lab_*.backup.log
+hw/vivado_featurestore.json
+hw/clockInfo.txt
+hw/tight_setup_hold_pins.txt
+hw/.Xil/
